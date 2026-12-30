@@ -156,9 +156,91 @@ async function getPipelineStages(buildNumber) {
 
   return jenkinsGet(url);
 }
+
+async function getTerraformPlan(buildNumber) {
+  if (!/^\d+$/.test(String(buildNumber))) {
+    throw new Error("Invalid Jenkins build number");
+  }
+
+  const baseUrl = JENKINS_URL.replace(/\/$/, "");
+
+  // Get the build details and archived artifact information
+  const build = await jenkinsGet(
+    `${baseUrl}/job/cloud-provisioner-eks/${buildNumber}/api/json`
+  );
+
+  const artifact = build.artifacts?.find(
+    item => item.fileName === "tfplan.json"
+  );
+
+  if (!artifact) {
+    throw new Error("Terraform plan artifact not found");
+  }
+
+  const artifactPath = artifact.relativePath
+    .split("/")
+    .map(encodeURIComponent)
+    .join("/");
+
+  // Download the actual Terraform JSON plan
+  const response = await fetch(
+    `${baseUrl}/job/cloud-provisioner-eks/${buildNumber}/artifact/${artifactPath}`,
+    {
+      headers: {
+        Authorization: getAuthHeader()
+      }
+    }
+  );
+
+  if (!response.ok) {
+    throw new Error(
+      `Terraform plan download failed: HTTP ${response.status}`
+    );
+  }
+
+  const plan = await response.json();
+
+  const resources = (plan.resource_changes || []).map(resource => {
+    const actions = resource.change?.actions || [];
+
+    let action = "NO_CHANGE";
+
+    if (actions.includes("delete") && actions.includes("create")) {
+      action = "REPLACE";
+    } else if (actions.includes("create")) {
+      action = "CREATE";
+    } else if (actions.includes("delete")) {
+      action = "DESTROY";
+    } else if (actions.includes("update")) {
+      action = "UPDATE";
+    } else if (actions.includes("read")) {
+      action = "READ";
+    }
+
+    return {
+      address: resource.address,
+      type: resource.type,
+      action
+    };
+  });
+
+  return {
+    buildNumber: Number(buildNumber),
+    summary: {
+      create: resources.filter(r => r.action === "CREATE").length,
+      update: resources.filter(r => r.action === "UPDATE").length,
+      destroy: resources.filter(r => r.action === "DESTROY").length,
+      replace: resources.filter(r => r.action === "REPLACE").length,
+      read: resources.filter(r => r.action === "READ").length
+    },
+    resources
+  };
+}
+
 module.exports = {
   triggerBuild,
   getQueueStatus,
   getBuildStatus,
+  getPipelineStages,
   getPipelineStages
 };
