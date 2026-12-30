@@ -4,7 +4,8 @@ const router = express.Router();
 const {
   getQueueStatus,
   getBuildStatus,
-  getPipelineStages
+  getPipelineStages,
+  getTerraformPlan
 } = require("../services/jenkins.service");
 // Check Jenkins queue status
 router.get("/queue/:queueId", async (req, res) => {
@@ -57,6 +58,24 @@ router.get("/build/:buildNumber/stages", async (req, res) => {
     });
   } catch (error) {
     console.error("Jenkins pipeline stages error:", error.message);
+
+    return res.status(500).json({
+      success: false,
+      message: error.message
+    });
+  }
+});
+// Get Terraform plan details
+router.get("/build/:buildNumber/plan", async (req, res) => {
+  try {
+    const result = await getTerraformPlan(req.params.buildNumber);
+
+    return res.status(200).json({
+      success: true,
+      plan: result
+    });
+  } catch (error) {
+    console.error("Terraform plan retrieval error:", error.message);
 
     return res.status(500).json({
       success: false,
